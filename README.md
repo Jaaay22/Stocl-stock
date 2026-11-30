@@ -20,6 +20,12 @@ python3 -m venv .venv
 
 Codespace 休眠后，网页和行情监控会暂停。重新启动同一个 Codespace 可继续使用，其 SQLite 数据保存在工作区的 `.stocl/`。删除 Codespace 会删除该实例的数据。[Codespaces 的运行与停止](https://docs.github.com/en/codespaces/developing-in-a-codespace/stopping-and-starting-a-codespace)
 
+### 公开行情网页
+
+在 Codespaces 终端执行 `bash .devcontainer/start-public.sh`。在「Ports」面板转发 **8766**，将这个端口的可见性设为 **Public**，然后分享它的 HTTPS 地址。访客无需 GitHub 账号即可查看行情、图表和规则分析。自选、提醒、复盘及 AI 设置继续使用 **8765** 的私有入口。
+
+Codespace 重启后，重新执行启动命令，并将 8766 的可见性设为 Public。 [Codespaces 转发端口](https://docs.github.com/en/codespaces/developing-in-a-codespace/forwarding-ports-in-your-codespace)
+
 ### Docker 托管
 
 使用仓库根目录的 `Dockerfile`，部署单实例 Web 服务，开启 HTTPS 和 WebSocket 转发。配置以下环境变量：

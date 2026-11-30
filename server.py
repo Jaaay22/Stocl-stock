@@ -4,33 +4,29 @@ from contextlib import asynccontextmanager
 from datetime import date, time, timedelta
 from pathlib import Path
 from typing import Literal
-from urllib.parse import urlsplit
-import asyncio
 import logging
 import os
-import re
 import sqlite3
 import threading
 
-from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
-from starlette.concurrency import run_in_threadpool
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 import ai_providers
 import market
 import strategy
-from hosting import CODESPACE_STREAM_PROTOCOL, LOGIN_HTML, load_hosting, read_login_password
+from hosting import LOGIN_HTML, browser_security_headers, load_hosting, read_login_password
+from market_routes import add_market_routes, stock_record
 from monitor import Monitor, china_now
 from storage import Store
 
 ROOT = Path(__file__).resolve().parent
 STATIC = ROOT / "static"
-STOCK_CODE = re.compile(r"\d{6}", re.ASCII)
 LOGGER = logging.getLogger(__name__)
 RULE_VERSION = "daily-score-v1"
 
@@ -156,16 +152,7 @@ def create_app(data_directory=None):
             response = JSONResponse({"detail": "请先登录 Stocl。"}, status_code=401)
         if hosting.requires_password or path.startswith("/api/"):
             response.headers["Cache-Control"] = "no-store"
-        response.headers["X-Content-Type-Options"] = "nosniff"
-        response.headers["Referrer-Policy"] = "no-referrer"
-        response.headers["X-Frame-Options"] = "DENY"
-        site = urlsplit(site_origin)
-        stream_scheme = "wss" if site.scheme == "https" else "ws"
-        response.headers["Content-Security-Policy"] = (
-            f"default-src 'self'; connect-src 'self' {stream_scheme}://{site.netloc}; object-src 'none'; "
-            "base-uri 'none'; frame-ancestors 'none'; form-action 'self'; "
-            "img-src 'self' data:; style-src 'self' 'unsafe-inline'"
-        )
+        response.headers.update(browser_security_headers(site_origin))
         return response
 
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=list(hosting.allowed_hosts))
@@ -204,28 +191,11 @@ def create_app(data_directory=None):
     async def validation_error(request, error):
         return JSONResponse({"detail": "提交的设置或数值格式有误。"}, status_code=422)
 
-    @app.exception_handler(market.MarketError)
-    async def market_error(request, error):
-        return JSONResponse({"detail": str(error)}, status_code=503)
-
     @app.exception_handler(ai_providers.ProviderError)
     async def provider_error(request, error):
         return JSONResponse(
             {"detail": error.message}, status_code=getattr(error, "status", None) or 502
         )
-
-    def stock_record(symbol):
-        if STOCK_CODE.fullmatch(symbol):
-            stock = market.stock(symbol)
-            if stock:
-                return stock
-        raise HTTPException(404, "未找到该 A 股或 ETF 代码。")
-
-    def stock_quote(symbol):
-        row = market.quotes([symbol]).get(symbol)
-        if not row:
-            raise market.MarketError("当前暂无该标的的实时报价。")
-        return row
 
     def settings_payload():
         state, configs = store.settings(), store.get_ai_configs()
@@ -308,67 +278,7 @@ def create_app(data_directory=None):
         text = ai_providers.ask(config, context)
         return {"text": text, "provider": config["provider"], "model": config["model"]}
 
-    @app.get("/api/screener")
-    def get_screener(board: Literal["all", "sh", "sz", "cy", "bj", "etf"] = "all"):
-        return strategy.snapshot(board)
-
-    @app.get("/api/stocks/{symbol}")
-    def get_stock(symbol: str):
-        stock_record(symbol)
-        detail = strategy.detail(symbol)
-        capture_signals([detail["stock"]], detail["historySource"])
-        return detail
-
-    @app.get("/api/stocks/{symbol}/quote")
-    def get_quote(symbol: str):
-        stock_record(symbol)
-        return stock_quote(symbol)
-
-    @app.get("/api/stocks/{symbol}/intraday")
-    def get_intraday(symbol: str):
-        stock_record(symbol)
-        return market.intraday(symbol)
-
-    @app.websocket("/api/stocks/{symbol}/stream")
-    async def stream_quote(websocket: WebSocket, symbol: str):
-        origin = websocket.headers.get("origin")
-        origin_scheme = "https" if websocket.url.scheme == "wss" else "http"
-        expected_origin = hosting.public_origin or f"{origin_scheme}://{websocket.url.netloc}"
-        session = websocket.cookies.get(hosting.cookie_name)
-        protocols = websocket.scope.get("subprotocols", [])
-        request_token = (
-            protocols[1] if len(protocols) == 2 and protocols[0] == CODESPACE_STREAM_PROTOCOL else None
-        )
-        if (not hosting.allows_origin(origin, expected_origin, request_token)
-                or not hosting.authorized(session)):
-            await websocket.close(code=1008)
-            return
-        try:
-            await run_in_threadpool(stock_record, symbol)
-        except (HTTPException, market.MarketError):
-            await websocket.close(code=1008)
-            return
-        await websocket.accept(subprotocol=CODESPACE_STREAM_PROTOCOL if hosting.private_codespace else None)
-        try:
-            while True:
-                if not hosting.authorized(session):
-                    await websocket.close(code=1008)
-                    return
-                try:
-                    await websocket.send_json(await run_in_threadpool(stock_quote, symbol))
-                except market.MarketError as error:
-                    await websocket.send_json({"error": str(error)})
-                interval = 12 if market.session_state() == "open" else 45
-                try:
-                    message = await asyncio.wait_for(websocket.receive(), timeout=interval)
-                    if message["type"] == "websocket.disconnect":
-                        return
-                    await websocket.close(code=1003)
-                    return
-                except TimeoutError:
-                    continue
-        except (WebSocketDisconnect, OSError):
-            return
+    add_market_routes(app, hosting, capture_signals=capture_signals)
 
     @app.get("/api/review")
     def get_review():
@@ -426,7 +336,7 @@ def create_app(data_directory=None):
 
     @app.get("/", include_in_schema=False)
     def index():
-        if hosting.private_codespace:
+        if hosting.codespace_tunnel:
             html = (STATIC / "index.html").read_text(encoding="utf-8")
             token = f'<meta name="stocl-request-token" content="{hosting.codespace_request_token}">'
             return HTMLResponse(html.replace("</head>", f"{token}</head>", 1),

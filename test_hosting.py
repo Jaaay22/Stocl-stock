@@ -44,7 +44,7 @@ class HostingTests(unittest.TestCase):
         env = {"CODESPACE_NAME": "friendly-forest-123", "GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN": "app.github.dev"}
         config = hosting.load_hosting(env)
         self.assertEqual(config.public_origin, "https://friendly-forest-123-8765.app.github.dev")
-        self.assertTrue(config.private_codespace)
+        self.assertTrue(config.codespace_tunnel)
         self.assertFalse(config.requires_password)
         with self.assertRaises(ValueError):
             hosting.load_hosting({**env, "PORT": "8000"})

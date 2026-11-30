@@ -12,6 +12,7 @@ from urllib.parse import parse_qs, urlsplit
 
 LOCAL_HOSTS = ("localhost", "127.0.0.1")
 CODESPACE_PORT = "8765"
+PUBLIC_CODESPACE_PORT = "8766"
 CODESPACE_STREAM_PROTOCOL = "stocl-v1"
 SESSION_TTL = 12 * 60 * 60
 LOGIN_BODY_LIMIT = 4096
@@ -77,12 +78,12 @@ def _parse_origin(value):
 
 
 class Hosting:
-    def __init__(self, public_origin, public_host, password, *, private_codespace=False):
+    def __init__(self, public_origin, public_host, password, *, codespace_tunnel=False):
         self.public_origin = public_origin
-        self.private_codespace = private_codespace
+        self.codespace_tunnel = codespace_tunnel
         self.allowed_hosts = tuple(dict.fromkeys((*LOCAL_HOSTS, public_host))) if public_host else LOCAL_HOSTS
         self.requires_password = bool(password)
-        self.codespace_request_token = secrets.token_urlsafe(32) if private_codespace else None
+        self.codespace_request_token = secrets.token_urlsafe(32) if codespace_tunnel else None
         self.cookie_secure = bool(public_origin and public_origin.startswith("https://"))
         self.cookie_name = "__Host-stocl_session" if self.cookie_secure else "stocl_session"
         self._password_digest = hashlib.sha256(password.encode()).digest() if password else None
@@ -101,8 +102,8 @@ class Hosting:
 
     def allows_origin(self, origin, site_origin, request_token=None):
         # The Codespaces tunnel can rewrite Origin. Require proof that the client
-        # could read our private HTML through the browser's same-origin policy.
-        if self.private_codespace:
+        # could read our HTML through the browser's same-origin policy.
+        if self.codespace_tunnel:
             return bool(request_token and request_token.isascii()
                         and hmac.compare_digest(self.codespace_request_token, request_token))
         return origin == site_origin or (not self.public_origin and not origin)
@@ -150,30 +151,55 @@ class Hosting:
         return hmac.compare_digest(signature, self._signature(f"{issued}.{nonce}"))
 
 
+def _codespace_origin(env, port):
+    name = env.get("CODESPACE_NAME", "")
+    domain = env.get("GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN", "")
+    if not (name or domain):
+        return None
+    if not _DNS_LABEL.fullmatch(name) or not _valid_domain(domain) or len(name) + len(port) + 1 > 63:
+        raise ValueError("Codespaces 转发域名或实例名称无效。")
+    if env.get("PORT", port) != port:
+        raise ValueError(f"请使用 Codespaces 的 {port} 转发端口。")
+    return f"https://{name}-{port}.{domain}"
+
+
+def load_public_hosting(env=None):
+    """Configure the separate read-only server without loading admin credentials."""
+    env = os.environ if env is None else env
+    configured_origin = _codespace_origin(env, PUBLIC_CODESPACE_PORT)
+    origin, host = _parse_origin(configured_origin) if configured_origin else (None, None)
+    return Hosting(origin, host, "", codespace_tunnel=bool(configured_origin))
+
+
 def load_hosting(env=None):
     """Build effective hosting settings and fail closed for passwordless public hosts."""
     env = os.environ if env is None else env
     configured_origin = env.get("STOCL_PUBLIC_ORIGIN") or env.get("RENDER_EXTERNAL_URL")
-    private_codespace = False
-    if not configured_origin:
-        name = env.get("CODESPACE_NAME", "")
-        domain = env.get("GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN", "")
-        if name or domain:
-            if not _DNS_LABEL.fullmatch(name) or not _valid_domain(domain) or len(name) + len(CODESPACE_PORT) + 1 > 63:
-                raise ValueError("Codespaces 转发域名或实例名称无效。")
-            if env.get("PORT", CODESPACE_PORT) != CODESPACE_PORT:
-                raise ValueError("请使用 Codespaces 的 8765 私有转发端口。")
-            configured_origin = f"https://{name}-{CODESPACE_PORT}.{domain}"
-            private_codespace = True
-
-    origin, host = _parse_origin(configured_origin) if configured_origin else (None, None)
-    password = "" if private_codespace else env.get("STOCL_ACCESS_PASSWORD", "")
-    needs_password = host is not None and host not in LOCAL_HOSTS and not private_codespace
+    codespace_origin = None if configured_origin else _codespace_origin(env, CODESPACE_PORT)
+    origin_url = configured_origin or codespace_origin
+    origin, host = _parse_origin(origin_url) if origin_url else (None, None)
+    password = "" if codespace_origin else env.get("STOCL_ACCESS_PASSWORD", "")
+    needs_password = host is not None and host not in LOCAL_HOSTS and not codespace_origin
     if needs_password or password:
         if (len(password) < 16 or not password.strip() or len(password.encode()) > PASSWORD_BYTE_LIMIT
                 or any(char in password for char in "\r\n\0")):
             raise ValueError("请将 STOCL_ACCESS_PASSWORD 设为至少 16 个字符的访问密码。")
-    return Hosting(origin, host, password, private_codespace=private_codespace)
+    return Hosting(origin, host, password, codespace_tunnel=bool(codespace_origin))
+
+
+def browser_security_headers(site_origin):
+    site = urlsplit(site_origin)
+    stream_scheme = "wss" if site.scheme == "https" else "ws"
+    return {
+        "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "no-referrer",
+        "X-Frame-Options": "DENY",
+        "Content-Security-Policy": (
+            f"default-src 'self'; connect-src 'self' {stream_scheme}://{site.netloc}; object-src 'none'; "
+            "base-uri 'none'; frame-ancestors 'none'; form-action 'self'; "
+            "img-src 'self' data:; style-src 'self' 'unsafe-inline'"
+        ),
+    }
 
 
 async def read_login_password(request):
