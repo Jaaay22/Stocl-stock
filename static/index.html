@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#f4f6fa">
+    <title>Stocl · A 股与 ETF 研究工作台</title>
+    <link rel="stylesheet" href="/static/styles.css?v=6">
+    <script src="/static/app.js?v=7" defer></script>
+  </head>
+  <body>
+    <div class="shell">
+      <aside class="sidebar" id="sidebar">
+        <a class="brand" href="#overview" aria-label="Stocl 行情总览">
+          <span class="brand-mark" data-icon="chart"></span>
+          <span><strong>Stocl</strong><small>A 股与 ETF 研究</small></span>
+        </a>
+        <p class="nav-heading">工作区</p>
+        <nav class="navigation" aria-label="主导航">
+          <a href="#overview" data-page="overview"><span data-icon="grid"></span>行情总览</a>
+          <a href="#screener" data-page="screener" data-scope="all"><span data-icon="scan"></span>选股评估</a>
+          <a href="#screener/etf" data-page="screener" data-scope="etf"><span data-icon="layers"></span>ETF 基金</a>
+          <a href="#watchlist" data-page="watchlist"><span data-icon="radar"></span>自选与提醒</a>
+          <a href="#review" data-page="review"><span data-icon="clipboard"></span>信号复盘</a>
+        </nav>
+        <p class="nav-heading secondary-heading">配置</p>
+        <nav class="navigation" aria-label="配置">
+          <a href="#settings" data-page="settings"><span data-icon="settings"></span>设置</a>
+        </nav>
+        <div class="sidebar-footer">
+          <span class="footer-icon" data-icon="database"></span>
+          <span id="sidebar-status">在线行情数据</span>
+        </div>
+      </aside>
+      <div class="workspace">
+        <header class="topbar">
+          <div class="top-context">
+            <button class="icon-button mobile-menu" id="toggle-menu" aria-label="打开导航" aria-controls="sidebar" aria-expanded="false" data-icon="menu"></button>
+            <span class="breadcrumb">研究工作台<span data-icon="chevronRight"></span><strong id="breadcrumb-current">行情总览</strong></span>
+          </div>
+          <div class="top-actions">
+            <button class="search-trigger" id="open-search" aria-label="搜索股票或 ETF"><span data-icon="search"></span><span class="search-caption">搜索股票或 ETF</span><kbd>⌘ / Ctrl K</kbd></button>
+            <span class="market-pill" id="top-market"><i></i>在线行情</span>
+          </div>
+        </header>
+        <main class="main" id="app" aria-busy="true"><p class="state-panel">正在加载研究工作台…</p></main>
+      </div>
+    </div>
+    <dialog id="stock-search" aria-labelledby="search-title">
+      <div class="dialog-heading"><h2 id="search-title">搜索股票或 ETF</h2><button class="icon-button" id="close-search" aria-label="关闭搜索" data-icon="x"></button></div>
+      <label class="search-field"><span data-icon="search"></span><input id="global-search" type="search" placeholder="输入股票或 ETF 的名称或代码" autocomplete="off" aria-label="搜索股票或 ETF 的名称或代码"></label>
+      <div id="search-results" class="search-results"></div>
+    </dialog>
+    <div class="toasts" id="toasts" aria-live="polite"></div>
+    <noscript><p class="state-panel">此工作台需要浏览器启用 JavaScript。</p></noscript>
+  </body>
+</html>

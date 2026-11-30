@@ -1,0 +1,12 @@
+{
+  "name": "Stocl",
+  "image": "mcr.microsoft.com/devcontainers/python:3.13-bookworm",
+  "remoteUser": "vscode",
+  "forwardPorts": [8765],
+  "portsAttributes": {
+    "8765": {"label": "Stocl", "onAutoForward": "notify"}
+  },
+  "otherPortsAttributes": {"onAutoForward": "ignore"},
+  "postCreateCommand": "python -m venv .venv && .venv/bin/python -m pip install -r requirements.txt",
+  "postStartCommand": "umask 077; mkdir -p .stocl && { curl -fsS --max-time 2 http://127.0.0.1:8765/healthz >/dev/null 2>&1 || (printf '%s\\n' 'Stocl 启动日志见 .stocl/codespaces.log'; nohup env PORT=8765 FORWARDED_ALLOW_IPS='*' .venv/bin/python -m uvicorn server:app --host 0.0.0.0 --port 8765 --workers 1 --proxy-headers </dev/null >.stocl/codespaces.log 2>&1 &); }"
+}
