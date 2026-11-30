@@ -12,11 +12,7 @@ from urllib.parse import parse_qs, urlsplit
 
 LOCAL_HOSTS = ("localhost", "127.0.0.1")
 CODESPACE_PORT = "8765"
-CODESPACE_PROXY_ORIGINS = {
-    f"{scheme}://{host}:{CODESPACE_PORT}"
-    for scheme in ("http", "https")
-    for host in LOCAL_HOSTS
-}
+CODESPACE_STREAM_PROTOCOL = "stocl-v1"
 SESSION_TTL = 12 * 60 * 60
 LOGIN_BODY_LIMIT = 4096
 PASSWORD_BYTE_LIMIT = 1024
@@ -86,6 +82,7 @@ class Hosting:
         self.private_codespace = private_codespace
         self.allowed_hosts = tuple(dict.fromkeys((*LOCAL_HOSTS, public_host))) if public_host else LOCAL_HOSTS
         self.requires_password = bool(password)
+        self.codespace_request_token = secrets.token_urlsafe(32) if private_codespace else None
         self.cookie_secure = bool(public_origin and public_origin.startswith("https://"))
         self.cookie_name = "__Host-stocl_session" if self.cookie_secure else "stocl_session"
         self._password_digest = hashlib.sha256(password.encode()).digest() if password else None
@@ -102,15 +99,13 @@ class Hosting:
             "httponly": True, "samesite": "lax",
         }
 
-    def allows_origin(self, origin, site_origin, fetch_site=None):
-        if origin == site_origin:
-            return True
-        if not self.public_origin:
-            return not origin
-        # Codespaces can rewrite the browser's Origin to its loopback target.
-        # Require the browser's same-origin indicator before accepting that rewrite.
-        return (self.private_codespace and fetch_site == "same-origin"
-                and origin in CODESPACE_PROXY_ORIGINS)
+    def allows_origin(self, origin, site_origin, request_token=None):
+        # The Codespaces tunnel can rewrite Origin. Require proof that the client
+        # could read our private HTML through the browser's same-origin policy.
+        if self.private_codespace:
+            return bool(request_token and request_token.isascii()
+                        and hmac.compare_digest(self.codespace_request_token, request_token))
+        return origin == site_origin or (not self.public_origin and not origin)
 
     def attempt_login(self, password, client_id=""):
         """Check the access password without retaining it or exposing it in errors."""

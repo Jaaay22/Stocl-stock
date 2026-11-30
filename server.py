@@ -24,7 +24,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 import ai_providers
 import market
 import strategy
-from hosting import LOGIN_HTML, load_hosting, read_login_password
+from hosting import CODESPACE_STREAM_PROTOCOL, LOGIN_HTML, load_hosting, read_login_password
 from monitor import Monitor, china_now
 from storage import Store
 
@@ -143,7 +143,7 @@ def create_app(data_directory=None):
         site_origin = hosting.public_origin or f"{request.url.scheme}://{request.url.netloc}"
         safe_method = request.method in {"GET", "HEAD", "OPTIONS"}
         if not safe_method and not hosting.allows_origin(
-            request.headers.get("origin"), site_origin, request.headers.get("sec-fetch-site")
+            request.headers.get("origin"), site_origin, request.headers.get("x-stocl-request-token")
         ):
             response = JSONResponse({"detail": "请从 Stocl 网页操作。"}, status_code=403)
         elif path in {"/login", "/healthz"} or hosting.authorized(request.cookies.get(hosting.cookie_name)):
@@ -333,7 +333,11 @@ def create_app(data_directory=None):
         origin_scheme = "https" if websocket.url.scheme == "wss" else "http"
         expected_origin = hosting.public_origin or f"{origin_scheme}://{websocket.url.netloc}"
         session = websocket.cookies.get(hosting.cookie_name)
-        if (not hosting.allows_origin(origin, expected_origin, websocket.headers.get("sec-fetch-site"))
+        protocols = websocket.scope.get("subprotocols", [])
+        request_token = (
+            protocols[1] if len(protocols) == 2 and protocols[0] == CODESPACE_STREAM_PROTOCOL else None
+        )
+        if (not hosting.allows_origin(origin, expected_origin, request_token)
                 or not hosting.authorized(session)):
             await websocket.close(code=1008)
             return
@@ -342,7 +346,7 @@ def create_app(data_directory=None):
         except (HTTPException, market.MarketError):
             await websocket.close(code=1008)
             return
-        await websocket.accept()
+        await websocket.accept(subprotocol=CODESPACE_STREAM_PROTOCOL if hosting.private_codespace else None)
         try:
             while True:
                 if not hosting.authorized(session):
@@ -420,6 +424,11 @@ def create_app(data_directory=None):
 
     @app.get("/", include_in_schema=False)
     def index():
+        if hosting.private_codespace:
+            html = (STATIC / "index.html").read_text(encoding="utf-8")
+            token = f'<meta name="stocl-request-token" content="{hosting.codespace_request_token}">'
+            return HTMLResponse(html.replace("</head>", f"{token}</head>", 1),
+                                headers={"Cache-Control": "no-store"})
         return FileResponse(STATIC / "index.html", headers={"Cache-Control": "no-cache"})
 
     app.mount("/static", StaticFiles(directory=STATIC), name="static")

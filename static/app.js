@@ -58,6 +58,7 @@ const keyPortals = {
 const dateTime = new Intl.DateTimeFormat("zh-CN", {dateStyle: "short", timeStyle: "medium", timeZone: "Asia/Shanghai", hour12: false});
 const app = document.getElementById("app");
 const dialog = document.getElementById("stock-search");
+const requestToken = document.querySelector('meta[name="stocl-request-token"]')?.content;
 const state = {
   page: "overview", symbol: "", routeToken: 0, settings: null, screener: null, etfScreener: null, watch: null, screenerRequests: new Map(), quoteRequest: null,
   chart: {style: "line", range: 60, symbol: "", stock: null, showPlan: true},
@@ -118,8 +119,11 @@ function time(value) {
 }
 
 async function api(path, method = "GET", data) {
+  const headers = {};
+  if (data !== undefined) headers["Content-Type"] = "application/json";
+  if (requestToken && method !== "GET") headers["X-Stocl-Request-Token"] = requestToken;
   const response = await fetch("/api" + path, {
-    method, cache: "no-store", headers: data === undefined ? undefined : {"Content-Type": "application/json"},
+    method, cache: "no-store", headers,
     body: data === undefined ? undefined : JSON.stringify(data),
   });
   const payload = response.status === 204 ? {} : await response.json().catch(() => ({}));
@@ -933,7 +937,7 @@ function startStockStream(symbol, token) {
   state.stockStream = current;
   const scheme = location.protocol === "https:" ? "wss:" : "ws:";
   const url = scheme + "//" + location.host + "/api/stocks/" + encodeURIComponent(symbol) + "/stream";
-  try { current.socket = new WebSocket(url); }
+  try { current.socket = requestToken ? new WebSocket(url, ["stocl-v1", requestToken]) : new WebSocket(url); }
   catch {
     stockConnection("HTTP 刷新");
     return;

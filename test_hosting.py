@@ -66,26 +66,21 @@ class HostingTests(unittest.TestCase):
         with patch.object(hosting, "time", return_value=999):
             self.assertFalse(config.authorized(session))
 
-    def test_codespaces_origin_rewrite_requires_browser_same_origin(self):
+    def test_codespaces_requires_request_token_when_origin_is_rewritten(self):
         config = hosting.load_hosting({
             "CODESPACE_NAME": "friendly-forest-123",
             "GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN": "app.github.dev",
         })
         site = config.public_origin
-        self.assertTrue(config.allows_origin(site, site))
-        self.assertTrue(config.allows_origin("http://localhost:8765", site, "same-origin"))
-        for origin, fetch_site in (
-            ("http://localhost:8765", None),
-            ("https://localhost:8765", "same-site"),
-            ("http://127.0.0.1:8765", "cross-site"),
-            ("https://other.app.github.dev", "same-origin"),
-            ("http://localhost:8766", "same-origin"),
-            (None, "same-origin"),
-        ):
-            with self.subTest(origin=origin, fetch_site=fetch_site):
-                self.assertFalse(config.allows_origin(origin, site, fetch_site))
+        token = config.codespace_request_token
+        self.assertTrue(config.allows_origin("http://localhost:8765", site, token))
+        self.assertTrue(config.allows_origin(None, site, token))
+        self.assertFalse(config.allows_origin(site, site))
+        self.assertFalse(config.allows_origin("http://localhost:8765", site, "incorrect"))
+        self.assertFalse(config.allows_origin(site, site, "误"))
         hosted = hosting.load_hosting({"STOCL_PUBLIC_ORIGIN": site, "STOCL_ACCESS_PASSWORD": PASSWORD})
-        self.assertFalse(hosted.allows_origin("http://localhost:8765", site, "same-origin"))
+        self.assertFalse(hosted.allows_origin("http://localhost:8765", site, token))
+        self.assertTrue(hosted.allows_origin(site, site))
 
     def test_failed_attempts_are_bounded_per_client_and_globally(self):
         env = {"RENDER_EXTERNAL_URL": "https://stocl.onrender.com", "STOCL_ACCESS_PASSWORD": PASSWORD}
