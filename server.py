@@ -141,9 +141,10 @@ def create_app(data_directory=None):
     async def protect_http(request: Request, call_next):
         path = request.url.path
         site_origin = hosting.public_origin or f"{request.url.scheme}://{request.url.netloc}"
-        origin = request.headers.get("Origin")
         safe_method = request.method in {"GET", "HEAD", "OPTIONS"}
-        if not safe_method and origin != site_origin and (hosting.public_origin or origin):
+        if not safe_method and not hosting.allows_origin(
+            request.headers.get("origin"), site_origin, request.headers.get("sec-fetch-site")
+        ):
             response = JSONResponse({"detail": "请从 Stocl 网页操作。"}, status_code=403)
         elif path in {"/login", "/healthz"} or hosting.authorized(request.cookies.get(hosting.cookie_name)):
             response = await call_next(request)
@@ -332,7 +333,7 @@ def create_app(data_directory=None):
         origin_scheme = "https" if websocket.url.scheme == "wss" else "http"
         expected_origin = hosting.public_origin or f"{origin_scheme}://{websocket.url.netloc}"
         session = websocket.cookies.get(hosting.cookie_name)
-        if ((origin != expected_origin and (hosting.public_origin or origin))
+        if (not hosting.allows_origin(origin, expected_origin, websocket.headers.get("sec-fetch-site"))
                 or not hosting.authorized(session)):
             await websocket.close(code=1008)
             return

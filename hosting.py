@@ -12,6 +12,11 @@ from urllib.parse import parse_qs, urlsplit
 
 LOCAL_HOSTS = ("localhost", "127.0.0.1")
 CODESPACE_PORT = "8765"
+CODESPACE_PROXY_ORIGINS = {
+    f"{scheme}://{host}:{CODESPACE_PORT}"
+    for scheme in ("http", "https")
+    for host in LOCAL_HOSTS
+}
 SESSION_TTL = 12 * 60 * 60
 LOGIN_BODY_LIMIT = 4096
 PASSWORD_BYTE_LIMIT = 1024
@@ -96,6 +101,16 @@ class Hosting:
             "max_age": SESSION_TTL, "path": "/", "secure": self.cookie_secure,
             "httponly": True, "samesite": "lax",
         }
+
+    def allows_origin(self, origin, site_origin, fetch_site=None):
+        if origin == site_origin:
+            return True
+        if not self.public_origin:
+            return not origin
+        # Codespaces can rewrite the browser's Origin to its loopback target.
+        # Require the browser's same-origin indicator before accepting that rewrite.
+        return (self.private_codespace and fetch_site == "same-origin"
+                and origin in CODESPACE_PROXY_ORIGINS)
 
     def attempt_login(self, password, client_id=""):
         """Check the access password without retaining it or exposing it in errors."""
