@@ -91,6 +91,8 @@ def create_app(data_directory=None):
 
     @asynccontextmanager
     async def lifespan(app):
+        if hosting.public_origin:
+            market.configure_listing_cache(store.directory)
         store.remove_legacy_demo()
         stop = threading.Event()
 

@@ -1,6 +1,8 @@
 import json
 import unittest
 from datetime import datetime
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 import market
@@ -160,6 +162,48 @@ class MarketTests(unittest.TestCase):
             self.assertEqual(quote["open"], 4.023)
             self.assertEqual(quote["assetType"], "etf")
             self.assertEqual(quote["priceDecimals"], 3)
+
+    def test_complete_stock_and_etf_snapshots_survive_restart_and_go_stale_on_failure(self):
+        stock = market._stock_row(provider_row("600519", 1), SUNDAY.isoformat())
+        etf = market._etf_row(provider_row("510300", 1, price=4.162), SUNDAY.isoformat())
+        saved_at = SUNDAY.timestamp()
+        with (
+            TemporaryDirectory() as data,
+            patch.object(market, "_listing_cache_directory", None),
+            patch.object(market, "_universe_snapshot", None), patch.object(market, "_etf_snapshot", None),
+            patch.object(market, "_universe_failed_at", None), patch.object(market, "_etf_failed_at", None),
+            patch.object(market, "MIN_BOARD_STOCKS", {"sh": 1}),
+            patch.object(market, "MIN_EXCHANGE_ETFS", {"SSE": 1}),
+            patch.object(market, "now_china", return_value=SUNDAY),
+        ):
+            with (
+                patch.object(market.clock, "time", return_value=saved_at),
+                patch.object(market.clock, "monotonic", return_value=1000),
+                patch.object(market, "_fetch_universe", return_value={"600519": stock}),
+                patch.object(market, "_fetch_etfs", return_value={"510300": etf}),
+            ):
+                market.configure_listing_cache(data)
+                self.assertFalse(market.list_stocks()[0]["stale"])
+                self.assertFalse(market.list_etfs()[0]["stale"])
+                self.assertEqual({path.name for path in Path(data).iterdir()}, {
+                    "market-stocks-v1.json", "market-etfs-v1.json",
+                })
+
+            with (
+                patch.object(market, "_listing_cache_directory", None),
+                patch.object(market, "_universe_snapshot", None), patch.object(market, "_etf_snapshot", None),
+                patch.object(market.clock, "time", return_value=saved_at + 90),
+                patch.object(market.clock, "monotonic", return_value=1090),
+                patch.object(market, "_fetch_universe", side_effect=market.MarketError("offline")),
+                patch.object(market, "_fetch_etfs", side_effect=market.MarketError("offline")),
+            ):
+                market.configure_listing_cache(data)
+                self.assertEqual(market.list_stocks(), [dict(stock, stale=True)])
+                self.assertEqual(market.list_etfs(), [dict(etf, stale=True)])
+
+            with patch.object(market.clock, "time", return_value=saved_at + market.STALE_TTL):
+                self.assertIsNone(market._load_listing_cache("stocks"))
+                self.assertIsNone(market._load_listing_cache("etfs"))
 
 
 if __name__ == "__main__":
