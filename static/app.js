@@ -58,13 +58,11 @@ const keyPortals = {
 const dateTime = new Intl.DateTimeFormat("zh-CN", {dateStyle: "short", timeStyle: "medium", timeZone: "Asia/Shanghai", hour12: false});
 const app = document.getElementById("app");
 const dialog = document.getElementById("stock-search");
-const publicView = document.querySelector('meta[name="stocl-public"]')?.content === "true";
-const requestToken = document.querySelector('meta[name="stocl-request-token"]')?.content;
 const state = {
   page: "overview", symbol: "", routeToken: 0, settings: null, screener: null, etfScreener: null, watch: null, screenerRequests: new Map(), quoteRequest: null,
   chart: {style: "line", range: 60, symbol: "", stock: null, showPlan: true},
   filters: {search: "", sector: "", etfExchange: "", signal: "", sort: "amount", board: "all", page: 1},
-  seenEvents: new Set(), eventBaseline: false, browserAlerts: !publicView && localStorage.getItem("stocl-browser-alerts") === "on",
+  seenEvents: new Set(), eventBaseline: false, browserAlerts: localStorage.getItem("stocl-browser-alerts") === "on",
   analysis: new Map(), watchLoaded: false, chartCleanups: new Map(), stockStream: null, intradayRequest: null,
   pendingPlanAlerts: new Set(),
   search: {token: 0, addWatch: false, pending: false, unavailable: []},
@@ -120,11 +118,8 @@ function time(value) {
 }
 
 async function api(path, method = "GET", data) {
-  const headers = {};
-  if (data !== undefined) headers["Content-Type"] = "application/json";
-  if (requestToken && method !== "GET") headers["X-Stocl-Request-Token"] = requestToken;
   const response = await fetch("/api" + path, {
-    method, cache: "no-store", headers,
+    method, cache: "no-store", headers: data === undefined ? undefined : {"Content-Type": "application/json"},
     body: data === undefined ? undefined : JSON.stringify(data),
   });
   const payload = response.status === 204 ? {} : await response.json().catch(() => ({}));
@@ -233,7 +228,6 @@ function notifyEvents(data) {
 }
 
 async function requestWatch(check = false) {
-  if (publicView) return null;
   const snapshot = await api("/watchlist" + (check ? "/check" : ""), check ? "POST" : "GET");
   state.watch = snapshot;
   notifyEvents(snapshot);
@@ -330,17 +324,14 @@ async function overview(token) {
   state.chart.symbol = sentry?.symbol || "";
   state.chart.basisBars = null;
   state.chart.basisCaption = "";
-  const marketDescription = publicView ? "查看沪深京 A 股行情和主要指数走势。" : "跟踪沪深京 A 股行情、主要指数走势和自选提醒。";
-  const watchPanel = publicView ? "" :
-    '<section class="panel"><div class="panel-head"><div><h2>我的自选</h2><p>查看报价和盯价规则</p></div>' + textLink("#watchlist", "管理自选") + '</div>' +
-    '<div id="overview-watch">' + watchPreview(watch, watchError) + '</div></section>';
-  show(heading("行情总览", marketDescription,
+  show(heading("行情总览", "跟踪沪深京 A 股行情、主要指数走势和自选提醒。",
     '<span class="context-date" id="market-as-of">' + marketStamp(data.quoteTime || data.asOf) + '</span>' + button("刷新行情", 'data-action="refresh-market"', "refresh")) +
     '<p class="notice market-notice" id="market-message" role="status"></p><section class="board-grid" id="board-overview" aria-label="主要市场指数">' + boardCards(data.boards) + '</section>' +
-    '<section class="metric-grid' + (publicView ? ' market-metrics-public' : '') + '" id="market-metrics" aria-label="全 A 行情概况">' + overviewMetrics(data, watch) + '</section>' +
-    (publicView ? "" : '<div class="overview-grid">') +
+    '<section class="metric-grid" id="market-metrics" aria-label="全 A 行情概况">' + overviewMetrics(data, watch) + '</section><div class="overview-grid">' +
     '<section class="panel" id="overview-chart"><div class="panel-head"><h2>个股历史价格</h2></div><div class="panel-body"><p class="empty-small">' +
-    (sentry ? '正在读取最新已完成日线…' : '等待可用个股行情。') + '</p></div></section>' + watchPanel + (publicView ? "" : '</div>') +
+    (sentry ? '正在读取最新已完成日线…' : '等待可用个股行情。') + '</p></div></section>' +
+    '<section class="panel"><div class="panel-head"><div><h2>我的自选</h2><p>查看报价和盯价规则</p></div>' + textLink("#watchlist", "管理自选") + '</div>' +
+    '<div id="overview-watch">' + watchPreview(watch, watchError) + '</div></section></div>' +
     '<section class="panel"><div class="panel-head"><div><h2>成交额排行</h2><p>当前市场快照</p></div>' + textLink("#screener", "查看全 A 股") +
     '</div><div class="table-wrap"><table><thead><tr>' + tableHeaders + '</tr></thead><tbody id="market-ranking">' + tableRows(sorted.slice(0, 6)) + '</tbody></table></div></section>', token);
   if (!sentry) return;
@@ -389,7 +380,7 @@ function overviewMetrics(data, watch) {
   return metric("有报价／共收录", number(available.length, 0) + ' <span class="muted">/ ' + number(market.poolSize ?? rows.length, 0) + '</span>', "沪深京 A 股股票", "layers") +
     metric("上涨／下跌", '<span class="up">' + number(upCount, 0) + '</span><span class="muted"> / </span><span class="down">' + number(downCount, 0) + '</span>', "按有涨跌幅的股票统计", "trend") +
     metric("市场成交额", amount(turnover), "有成交额数据的股票汇总", "pulse") +
-    (publicView ? "" : metric("自选股", number(watchCount, 0), isNumber(alertCount) ? alertCount + " 条启用的提醒" : "提醒暂不可用", "star"));
+    metric("自选股", number(watchCount, 0), isNumber(alertCount) ? alertCount + " 条启用的提醒" : "提醒暂不可用", "star");
 }
 
 async function refreshMarket(token) {
@@ -741,7 +732,7 @@ function fact(label, value) {
   return '<div class="plan-fact"><dt>' + escapeHtml(label) + '</dt><dd class="number">' + escapeHtml(value) + '</dd></div>';
 }
 
-function pricePlanDetails(plan, showAlertCaption) {
+function pricePlanDetails(plan, levels) {
   if (!plan) return '<p class="empty-small">当前暂无可用的价格计划。</p>';
   const swing = plan.swing;
   const swingInfo = swing && [swing.low, swing.high].every(isNumber) ? '<dl class="plan-facts swing-facts">' +
@@ -752,7 +743,7 @@ function pricePlanDetails(plan, showAlertCaption) {
     (plan.reason ? '<p class="fine-print">' + escapeHtml(plan.reason) + '</p>' : "") +
     (isNumber(plan.riskReward) ? '<p class="reward-risk"><span>潜在收益／风险</span> <strong class="number">' + number(plan.riskReward) + ' : 1</strong></p>' : "") +
     swingInfo +
-    (showAlertCaption ? '<p class="fine-print plan-caption">提醒会保存当前计划价位，并将' + (isEtf(plan) ? '基金' : '股票') + '加入自选。可在自选页管理。</p>' : "") + '</div>';
+    (levels.length && plan.status === "ready" ? '<p class="fine-print plan-caption">提醒会保存当前计划价位，并将' + (isEtf(plan) ? '基金' : '股票') + '加入自选。可在自选页管理。</p>' : "") + '</div>';
 }
 
 function positionSizingDetails(sizing) {
@@ -782,16 +773,15 @@ function positionSizingDetails(sizing) {
 function researchPlan(snapshot, symbol) {
   const {pricePlan, positionSizing} = snapshot;
   const lines = usablePlanLines(pricePlan);
-  const showAlerts = !publicView && pricePlan?.status === "ready";
   const tiles = lines.length ? '<div class="plan-levels" aria-label="计划价位">' + lines.map((line) => '<div class="plan-level plan-color ' +
     escapeHtml(line.kind) + '"><div><span>' + planLines[line.kind].name + '参考</span><strong class="number">' +
     price(line.price, pricePlan, snapshot.stock, snapshot) + '<small> 元</small></strong>' + (line.label ? '<small class="plan-line-label">' + escapeHtml(line.label) + '</small>' : '') +
-    '</div>' + (showAlerts ? '<div data-plan-action="' + escapeHtml(line.kind) + '">' + priceAlertButton(symbol, line) + '</div>' : "") +
-    '</div>').join("") + '</div>' : "";
+    '</div><div data-plan-action="' + escapeHtml(line.kind) + '">' +
+    (pricePlan.status === "ready" ? priceAlertButton(symbol, line) : "") + '</div></div>').join("") + '</div>' : "";
   return '<section class="panel"><div class="panel-head"><div><h2>入场、退出与仓位</h2><p>使用已完成日线估算条件价位与参考仓位</p></div>' +
     dateLabel(pricePlan?.asOf || positionSizing?.asOf, "日线截止") + '</div><div class="panel-body">' + tiles +
-    '<div class="plan-grid">' + pricePlanDetails(pricePlan, showAlerts && lines.length > 0) + positionSizingDetails(positionSizing) + '</div>' +
-    (showAlerts ? '<p class="notice" id="plan-alert-message" role="status"></p>' : "") + '</div></section>';
+    '<div class="plan-grid">' + pricePlanDetails(pricePlan, lines) + positionSizingDetails(positionSizing) + '</div>' +
+    '<p class="notice" id="plan-alert-message" role="status"></p></div></section>';
 }
 
 function stockPriceMetric(quote) {
@@ -943,7 +933,7 @@ function startStockStream(symbol, token) {
   state.stockStream = current;
   const scheme = location.protocol === "https:" ? "wss:" : "ws:";
   const url = scheme + "//" + location.host + "/api/stocks/" + encodeURIComponent(symbol) + "/stream";
-  try { current.socket = requestToken ? new WebSocket(url, ["stocl-v1", requestToken]) : new WebSocket(url); }
+  try { current.socket = new WebSocket(url); }
   catch {
     stockConnection("HTTP 刷新");
     return;
@@ -1001,13 +991,8 @@ async function stock(token, symbol) {
   const planContext = livePlanContext(quote, snapshot.value.pricePlan);
   const scope = etf ? "etf" : state.filters.board === "etf" ? "all" : state.filters.board;
   const context = etf ? [row.symbol, "ETF", exchangeLabel(row.exchange), row.sector] : [row.symbol, row.boardLabel || boardLabels[row.board], row.sector];
-  const aiPanel = publicView ? "" :
-    '<section class="panel"><div class="panel-head"><div><h2>AI 辅助分析</h2><p>根据本页行情和规则信号整理依据、风险和条件性短期展望</p></div>' +
-    button("生成分析", 'data-action="analysis"', "spark", "primary") + '</div><div class="panel-body">' +
-    '<p class="notice" id="analysis-message" role="status"></p><div id="analysis-result">' + analysisOutput(row.symbol) + '</div>' +
-    '<p class="fine-print">模型配置与连接测试可在 <a class="text-link" href="#settings">设置</a> 中完成。</p></div></section>';
   show(heading(row.name || row.symbol, [...new Set(context.filter(Boolean))].join(" · "),
-    textLink(boardHref(scope), etf ? "返回 ETF" : "返回选股", "arrowLeft") + (watch.status === "fulfilled" && watch.value ? watchToggle(row.symbol) : "") +
+    textLink(boardHref(scope), etf ? "返回 ETF" : "返回选股", "arrowLeft") + (watch.status === "fulfilled" ? watchToggle(row.symbol) : "") +
     button("刷新报价", 'data-action="refresh-stock-quote"', "refresh")) +
     '<section class="metric-grid" aria-label="' + (etf ? "基金研究指标" : "个股研究指标") + '">' + stockQuoteMetrics(quote) +
     metric("日线评分", number(row.score, 1), row.grade ? "等级 " + row.grade : "需要可用历史日线", "scan") +
@@ -1026,7 +1011,10 @@ async function stock(token, symbol) {
     '</span><span class="badge neutral">波动率 ' + percent(row.volatility) + '</span><span class="badge neutral">量比 ' + number(row.volumeRatio) +
     '</span></div>' + (reasons.length ? '<ul class="reason-list">' + reasons.map((reason) => '<li>' +
       escapeHtml(typeof reason === "object" ? reason.text || reason.label || JSON.stringify(reason) : reason) + '</li>').join("") + '</ul>' : '<p class="fine-print">当前暂无规则依据。</p>') +
-    '</div></section>' + aiPanel, token);
+    '</div></section><section class="panel"><div class="panel-head"><div><h2>AI 辅助分析</h2><p>根据本页行情和规则信号整理依据、风险和条件性短期展望</p></div>' +
+    button("生成分析", 'data-action="analysis"', "spark", "primary") + '</div><div class="panel-body">' +
+    '<p class="notice" id="analysis-message" role="status"></p><div id="analysis-result">' + analysisOutput(row.symbol) + '</div>' +
+    '<p class="fine-print">模型配置与连接测试可在 <a class="text-link" href="#settings">设置</a> 中完成。</p></div></section>', token);
   renderPriceChart();
   startStockStream(row.symbol, token);
   refreshIntraday(token);
@@ -1268,7 +1256,7 @@ function showSearchResults(rawQuery = "") {
 async function openSearch(addWatch = false) {
   const input = document.getElementById("global-search");
   const token = ++state.search.token;
-  state.search.addWatch = !publicView && addWatch === true;
+  state.search.addWatch = addWatch === true;
   state.search.pending = true;
   state.search.unavailable = [];
   document.getElementById("search-title").textContent = state.search.addWatch ? "添加股票或 ETF 到自选" : "搜索股票或 ETF";
@@ -1286,7 +1274,7 @@ async function openSearch(addWatch = false) {
   showSearchResults(input.value);
 }
 
-const renderers = {overview, screener, stock, ...(publicView ? {} : {watchlist, review, settings})};
+const renderers = {overview, screener, stock, watchlist, review, settings};
 function pageNavigation(page, scope = "all") {
   const current = page === "stock" ? "screener" : page;
   document.querySelectorAll("[data-page]").forEach((link) => {
@@ -1573,7 +1561,6 @@ app.addEventListener("submit", (event) => {
   }
 });
 
-if (!publicView) document.querySelectorAll("[data-private]").forEach((node) => { node.hidden = false; });
 hydrateIcons(document);
 document.getElementById("toggle-menu").addEventListener("click", () => setMenu(!document.getElementById("sidebar").classList.contains("open")));
 document.getElementById("open-search").addEventListener("click", () => openSearch());
@@ -1634,7 +1621,7 @@ setInterval(async () => {
       refreshStockQuote(token).catch((error) => { if (token === state.routeToken) setNotice("stock-quote-message", error.message, true); });
     }
   }
-  if (publicView || (!state.browserAlerts && state.page !== "watchlist")) return;
+  if (!state.browserAlerts && state.page !== "watchlist") return;
   const token = state.routeToken;
   try {
     const data = await requestWatch();

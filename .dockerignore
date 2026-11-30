@@ -1,6 +1,0 @@
-**
-!requirements.txt
-!*.py
-!static/
-!static/**
-test_*.py

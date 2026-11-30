@@ -1,9 +1,7 @@
 """Public A-share and ETF quotes and completed daily bars for the local workspace."""
 
 import json
-import logging
 import math
-import os
 import re
 import threading
 import time as clock
@@ -11,8 +9,6 @@ from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, time, timedelta, timezone
 from http.client import HTTPException
-from pathlib import Path
-from tempfile import NamedTemporaryFile
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
@@ -40,9 +36,6 @@ UNIVERSE_PAGE_SIZE = 100
 UNIVERSE_TTL = 60
 STALE_TTL = 7 * 86400
 FEED_ERRORS = (OSError, HTTPException, ValueError, AttributeError, KeyError, TypeError)
-LISTING_CACHE_VERSION = 1
-MAX_LISTING_CACHE_BYTES = 8 * 1024 * 1024
-LOGGER = logging.getLogger(__name__)
 
 _cache = {}
 _cache_lock = threading.Lock()
@@ -52,7 +45,6 @@ _universe_failed_at = None
 _etf_lock = threading.Lock()
 _etf_snapshot = None
 _etf_failed_at = None
-_listing_cache_directory = None
 
 
 class MarketError(RuntimeError):
@@ -318,104 +310,6 @@ def _fetch_etfs(previous):
     return {row["symbol"]: row for row in rows}
 
 
-def _listing_cache_path(kind):
-    if _listing_cache_directory is None:
-        return None
-    return _listing_cache_directory / f"market-{kind}-v{LISTING_CACHE_VERSION}.json"
-
-
-def _valid_cached_row(symbol, row, kind):
-    if not isinstance(row, dict) or row.get("symbol") != symbol:
-        return False
-    if not all(isinstance(row.get(key), str) and row[key] for key in ("name", "boardLabel", "source", "fetchedAt")):
-        return False
-    if not isinstance(row.get("stale"), bool) or not {"sector", "quoteTime"}.issubset(row):
-        return False
-    if kind == "stocks":
-        if _stock_market(symbol) != (row.get("board"), row.get("exchange")):
-            return False
-    elif (row.get("assetType") != "etf" or row.get("board") != "etf"
-          or row.get("exchange") not in MIN_EXCHANGE_ETFS or row["exchange"] != _etf_exchange(symbol)):
-        return False
-    for field in ("price", "prevClose", "open", "high", "low", "changePct", "volume", "amount"):
-        if field not in row:
-            return False
-        value = row[field]
-        if value is not None and (type(value) not in (int, float) or not math.isfinite(value)):
-            return False
-    if datetime.fromisoformat(row["fetchedAt"]).tzinfo is None:
-        return False
-    quote_time = row["quoteTime"]
-    return quote_time is None or datetime.fromisoformat(quote_time).tzinfo is not None
-
-
-def _load_listing_cache(kind):
-    path = _listing_cache_path(kind)
-    if path is None:
-        return None
-    try:
-        with path.open("rb") as source:
-            contents = source.read(MAX_LISTING_CACHE_BYTES + 1)
-        if len(contents) > MAX_LISTING_CACHE_BYTES:
-            return None
-        snapshot = json.loads(contents)
-        saved_at = _number(snapshot.get("savedAt"))
-        if saved_at is None:
-            return None
-        age = clock.time() - saved_at
-        rows = snapshot.get("rows")
-        if snapshot.get("kind") != kind or not 0 <= age < STALE_TTL or not isinstance(rows, dict):
-            return None
-        if not all(_valid_cached_row(symbol, row, kind) for symbol, row in rows.items()):
-            return None
-        field, minimums = ("board", MIN_BOARD_STOCKS) if kind == "stocks" else ("exchange", MIN_EXCHANGE_ETFS)
-        counts = Counter(row[field] for row in rows.values())
-        if any(counts[group] < minimum for group, minimum in minimums.items()):
-            return None
-        return clock.monotonic() - age, rows
-    except (OSError, AttributeError, ValueError, TypeError, OverflowError):
-        return None
-
-
-def _save_listing_cache(kind, rows):
-    path = _listing_cache_path(kind)
-    if path is None:
-        return
-    temporary = None
-    try:
-        with NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, prefix=f".{path.name}-", delete=False) as output:
-            temporary = Path(output.name)
-            json.dump({"kind": kind, "savedAt": clock.time(), "rows": rows}, output, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
-            output.flush()
-            os.fsync(output.fileno())
-        temporary.replace(path)
-        temporary = None
-    except (OSError, ValueError, TypeError):
-        LOGGER.warning("Could not save the validated %s market listing snapshot.", kind)
-    finally:
-        if temporary is not None:
-            try:
-                temporary.unlink(missing_ok=True)
-            except OSError:
-                pass
-
-
-def configure_listing_cache(directory):
-    """Enable restart-safe caches in the app data directory, or disable with None."""
-    global _listing_cache_directory, _universe_snapshot, _etf_snapshot
-    path = Path(directory) if directory is not None else None
-    with _universe_lock, _etf_lock:
-        if path == _listing_cache_directory:
-            return
-        _listing_cache_directory = path
-        stock_snapshot = _load_listing_cache("stocks")
-        if stock_snapshot and (_universe_snapshot is None or stock_snapshot[0] > _universe_snapshot[0]):
-            _universe_snapshot = stock_snapshot
-        etf_snapshot = _load_listing_cache("etfs")
-        if etf_snapshot and (_etf_snapshot is None or etf_snapshot[0] > _etf_snapshot[0]):
-            _etf_snapshot = etf_snapshot
-
-
 def _get_universe_map(force=False):
     global _universe_snapshot, _universe_failed_at
     old = _universe_snapshot
@@ -439,7 +333,6 @@ def _get_universe_map(force=False):
             raise
         _universe_snapshot = clock.monotonic(), stocks
         _universe_failed_at = None
-        _save_listing_cache("stocks", stocks)
         return stocks, False
 
 
@@ -466,7 +359,6 @@ def _get_etf_map(force=False):
             raise
         _etf_snapshot = clock.monotonic(), funds
         _etf_failed_at = None
-        _save_listing_cache("etfs", funds)
         return funds, False
 
 

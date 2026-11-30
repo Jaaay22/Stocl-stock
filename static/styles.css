@@ -74,7 +74,6 @@ kbd { padding: 1px 4px; border: 1px solid var(--line); border-radius: 4px; backg
 .context-date { display: flex; align-items: center; gap: 7px; color: var(--subtle); font-size: 12px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .context-date svg { width: 15px; height: 15px; }
 .metric-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; margin-bottom: 17px; }
-.market-metrics-public { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .metric { min-width: 0; min-height: 113px; padding: 14px 15px 13px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
 .metric-top { display: flex; justify-content: space-between; align-items: center; gap: 7px; color: var(--muted); font-weight: 620; font-size: 12px; }
 .metric-icon { color: var(--accent); padding: 6px; background: #f0efff; border-radius: 7px; }
